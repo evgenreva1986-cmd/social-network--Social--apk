@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chat</title>
+  <style>
+    :root {
+      --bg: #121214;
+      --surface: #19191d;
+      --line: #27272c;
+      --text: #ececef;
+      --muted: #8a8a93;
+      --mine: #262932;
+      --theirs: #1e1e23;
+      --accent: #d4d4d8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    body {
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+
+    .wrap {
+      width: 100%;
+      max-width: 460px;
+      height: 82vh;
+      max-height: 700px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14px;
+    }
+
+    .head-title {
+      font-weight: 500;
+    }
+
+    .toggle {
+      background: transparent;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .toggle:hover,
+    .toggle.active {
+      color: var(--text);
+      border-color: #3f3f46;
+    }
+
+    .feed {
+      flex: 1;
+      padding: 18px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .msg {
+      max-width: 80%;
+      padding: 10px 13px;
+      border-radius: 10px;
+      font-size: 14px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+
+    .msg.mine {
+      align-self: flex-end;
+      background: var(--mine);
+    }
+
+    .msg.theirs {
+      align-self: flex-start;
+      background: var(--theirs);
+      border: 1px solid var(--line);
+    }
+
+    .cipher {
+      display: none;
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px solid var(--line);
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .wrap.show-cipher .cipher {
+      display: block;
+    }
+
+    .meta {
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--muted);
+      text-align: right;
+    }
+
+    .bar {
+      padding: 12px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      gap: 8px;
+    }
+
+    .input {
+      flex: 1;
+      height: 38px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0 12px;
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+    }
+
+    .input:focus {
+      border-color: #52525b;
+    }
+
+    .input::placeholder {
+      color: var(--muted);
+    }
+
+    .btn {
+      height: 38px;
+      padding: 0 14px;
+      background: var(--accent);
+      color: #121214;
+      border: none;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .btn:hover {
+      background: #ffffff;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="wrap">
+    <div class="head">
+      <span class="head-title">E2EE Chat</span>
+      <button class="toggle" id="toggleBtn" type="button">Cipher</button>
+    </div>
+
+    <div class="feed" id="feed"></div>
+
+    <form class="bar" id="form">
+      <input class="input" id="input" type="text" placeholder="Повідомлення..." autocomplete="off" />
+      <button class="btn" type="submit">Надіслати</button>
+    </form>
+  </div>
+
+  <script>
+    const wrap = document.getElementById("wrap");
+    const feed = document.getElementById("feed");
+    const form = document.getElementById("form");
+    const input = document.getElementById("input");
+    const toggleBtn = document.getElementById("toggleBtn");
+
+    const KEY = "diploma_e2ee_key";
+
+    function encryptDemo(text, key) {
+      const data = new TextEncoder().encode(text);
+      const k = new TextEncoder().encode(key);
+      const res = new Uint8Array(data.length);
+      for (let i = 0; i < data.length; i++) {
+        res[i] = data[i] ^ k[i % k.length];
+      }
+      return btoa(String.fromCharCode(...res));
+    }
+
+    function decryptDemo(b64, key) {
+      const raw = atob(b64);
+      const data = Uint8Array.from(raw, (ch) => ch.charCodeAt(0));
+      const k = new TextEncoder().encode(key);
+      const res = new Uint8Array(data.length);
+      for (let i = 0; i < data.length; i++) {
+        res[i] = data[i] ^ k[i % k.length];
+      }
+      return new TextDecoder().decode(res);
+    }
+
+    function timeNow() {
+      return new Date().toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit" });
+    }
+
+    function addMsg(plain, cipher, side = "mine") {
+      const item = document.createElement("div");
+      item.className = `msg ${side}`;
+
+      const body = document.createElement("div");
+      body.textContent = plain;
+
+      const enc = document.createElement("div");
+      enc.className = "cipher";
+      enc.textContent = cipher;
+
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = timeNow();
+
+      item.append(body, enc, meta);
+      feed.appendChild(item);
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+
+      const enc = encryptDemo(text, KEY);
+      addMsg(text, enc, "mine");
+      input.value = "";
+      input.focus();
+
+      setTimeout(() => {
+        const replyEnc = encryptDemo("OK: " + text, KEY);
+        addMsg(decryptDemo(replyEnc, KEY), replyEnc, "theirs");
+      }, 300);
+    });
+
+    toggleBtn.addEventListener("click", () => {
+      wrap.classList.toggle("show-cipher");
+      toggleBtn.classList.toggle("active");
+    });
+
+    const startEnc = encryptDemo("Готово до тесту.", KEY);
+    addMsg(decryptDemo(startEnc, KEY), startEnc, "theirs");
+  </script>
+  <script src="app.js"></script>
+</body>
+</html>
